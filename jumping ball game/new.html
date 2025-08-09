@@ -1,0 +1,419 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Jumping Ball Runner</title>
+<style>
+  :root{
+    --bg-top:#b8f0ff; --bg-bottom:#bfefff;
+    --accent1:#ff8aa2; --accent2:#ffd166;
+    --panel: rgba(255,255,255,0.95);
+  }
+  *{box-sizing:border-box;font-family: "Comic Neue", "Segoe UI", system-ui, sans-serif;}
+  html,body{height:100%;margin:0;background:linear-gradient(180deg,var(--bg-top),var(--bg-bottom));}
+  .wrap{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:18px;}
+  .game-shell{width:980px;max-width:96vw;border-radius:16px;overflow:hidden;background:var(--panel);box-shadow:0 20px 60px rgba(0,0,0,0.12)}
+  .hud{display:flex;justify-content:space-between;align-items:center;padding:12px 18px;gap:12px}
+  .logo{width:52px;height:52px;border-radius:12px;display:grid;place-items:center;background:linear-gradient(135deg,var(--accent2),var(--accent1));font-weight:900;color:white}
+  .stats{display:flex;gap:10px;align-items:center}
+  .stat{background:white;padding:8px 10px;border-radius:10px;font-weight:800;box-shadow:0 6px 14px rgba(0,0,0,0.06)}
+  .controls{display:flex;gap:8px;align-items:center}
+  button{cursor:pointer;border:0;padding:8px 12px;border-radius:10px;font-weight:800}
+  .primary{background:linear-gradient(180deg,#ffb3c1,#ff6b6b);color:white}
+  .play-area{position:relative;height:520px;overflow:hidden;background:linear-gradient(180deg,#b6f0ff,#a1e6ff)}
+  /* Parallax layers (pure CSS simple) */
+  .parallax{position:absolute;inset:0;pointer-events:none}
+  .layer{position:absolute;left:0;right:0;height:100%;background-repeat:repeat-x;background-position:0 bottom}
+  .clouds{background-image:url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="800" height="120"><g fill="%23ffffff" opacity="0.95"><ellipse cx="140" cy="40" rx="80" ry="30"/><ellipse cx="220" cy="40" rx="50" ry="22"/><ellipse cx="80" cy="40" rx="50" ry="22"/></g></svg>'); background-size:420px 120px; bottom:72px; z-index:1}
+  .hills{height:40%;bottom:0;background:linear-gradient(180deg,#9ddc84,#6ec26a);z-index:2}
+  .fore{height:26%;bottom:0;background:linear-gradient(90deg,#ffd7a6,#ffc07a);z-index:3}
+  /* Canvas sits on top */
+  canvas{position:relative;z-index:6;display:block;width:100%;height:100%}
+  .overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;z-index:10;pointer-events:none}
+  .panel{pointer-events:auto;background:linear-gradient(180deg,#fff,#fff);padding:16px;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,0.12);text-align:center;min-width:260px}
+  .footer{display:flex;justify-content:space-between;padding:10px 16px;background:linear-gradient(180deg,rgba(255,255,255,0.9),rgba(255,255,255,0.85))}
+  @media (max-width:640px){ .game-shell{width:100%} .hud{flex-wrap:wrap} }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="game-shell" role="application">
+    <div class="hud">
+      <div style="display:flex;gap:12px;align-items:center">
+        <div class="logo">JBR</div>
+        <div>
+          <div style="font-weight:900">Jumping Ball Runner</div>
+          <div style="font-size:12px;color:#444">Press SPACE or Tap to jump — survive as long as you can!</div>
+        </div>
+      </div>
+
+      <div class="stats">
+        <div class="stat">Score: <span id="score">0</span></div>
+        <div class="stat">High: <span id="high">0</span></div>
+        <div class="stat">Speed: <span id="speed">1.00x</span></div>
+      </div>
+
+      <div class="controls">
+        <button id="mute">🔊</button>
+        <button id="retry" class="primary">Retry</button>
+      </div>
+    </div>
+
+    <div class="play-area" id="playArea">
+      <div class="parallax">
+        <div class="layer clouds" id="l-clouds"></div>
+        <div class="layer hills" id="l-hills"></div>
+        <div class="layer fore" id="l-fore"></div>
+      </div>
+
+      <canvas id="gameCanvas" width="980" height="520" aria-label="Jumping Ball Runner canvas"></canvas>
+
+      <div class="overlay" id="overlay">
+        <div class="panel" id="startPanel">
+          <div style="font-size:18px;font-weight:900">Tap / Press SPACE to Start</div>
+          <div style="margin-top:6px;color:#444">Cartoony visuals, increasing speed, highscore & funny sounds — have fun!</div>
+          <div style="height:12px"></div>
+          <button id="startBtn" class="primary">Start Game</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="footer">
+      <div style="font-size:13px;color:#444">Made playful — enjoy!</div>
+      <div style="font-size:13px;color:#444">Controls: Click / Tap / SPACE</div>
+    </div>
+  </div>
+</div>
+
+<script>
+/* Jumping Ball Runner — single HTML file
+   Notes:
+     - Canvas animations (requestAnimationFrame) & drawing basics used. :contentReference[oaicite:1]{index=1}
+     - Sounds use Web Audio OscillatorNode (no files). :contentReference[oaicite:2]{index=2}
+     - High score stored in localStorage. :contentReference[oaicite:3]{index=3}
+*/
+
+/* ---------- Setup & canvas crisp scaling ---------- */
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const playArea = document.getElementById('playArea');
+function resizeCanvas() {
+  const rect = playArea.getBoundingClientRect();
+  const dpr = Math.max(window.devicePixelRatio || 1, 1);
+  canvas.style.width = rect.width + 'px';
+  canvas.style.height = rect.height + 'px';
+  canvas.width = Math.round(rect.width * dpr);
+  canvas.height = Math.round(rect.height * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+resizeCanvas();
+window.addEventListener('resize', resizeCanvas);
+
+/* ---------- Game variables & tuning (CSS pixels for logic) ---------- */
+const CSS_W = 980, CSS_H = 520; // logical reference size (we draw relative to CSS pixels)
+const groundTop = 420;         // ground Y (CSS px)
+let running = false, gameOver = false, lastTs = 0;
+let score = 0, high = Number(localStorage.getItem('jbr_high_v2') || 0);
+document.getElementById('high').textContent = high;
+let worldSpeed = 340;         // px/s; initial obstacle speed
+const baseSpeed = 340;
+const speedRamp = 10;         // px/s per second
+
+/* Player (time-based physics px/s^2 & px/s) */
+const player = {
+  x: 140,
+  r: 28,
+  y: groundTop - 28,
+  vy: 0,
+  gravity: 2800,   // px / s^2
+  jumpVel: -980,   // px / s (tuned to clear tall obstacles)
+  onGround: true,
+  color: '#ff6b6b'
+};
+
+/* Obstacles */
+let obstacles = [];
+let spawnTimer = 0;
+let spawnInterval = 1.3; // seconds
+
+/* Particles (visual fun) */
+let particles = [];
+
+/* Audio: Web Audio simple tones (oscillators). No external audio files. :contentReference[oaicite:4]{index=4} */
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+let muted = false;
+function playTone(freq=440, type='sine', dur=0.12, vol=0.08){
+  if(muted) return;
+  const o = audioCtx.createOscillator();
+  const g = audioCtx.createGain();
+  o.type = type; o.frequency.value = freq;
+  o.connect(g); g.connect(audioCtx.destination);
+  const t = audioCtx.currentTime;
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.linearRampToValueAtTime(vol, t + 0.01);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.start(t); o.stop(t + dur + 0.02);
+}
+const sJump = ()=> playTone(520,'triangle',0.12,0.08);
+const sHit  = ()=> playTone(160,'sawtooth',0.38,0.12);
+const sMilestone = ()=> { playTone(880,'sine',0.12,0.07); setTimeout(()=>playTone(660,'sine',0.11,0.07),120); };
+
+/* Utils: circle-rect collision (nearest point) */
+function circleRectCollision(cx, cy, r, rx, ry, rw, rh){
+  const nx = Math.max(rx, Math.min(cx, rx + rw));
+  const ny = Math.max(ry, Math.min(cy, ry + rh));
+  const dx = nx - cx, dy = ny - cy;
+  return dx*dx + dy*dy <= r*r;
+}
+
+/* Spawn obstacle */
+function spawnObstacle(){
+  const h = 18 + Math.random()*92; // up to ~110 px — tuned so jump clears
+  const w = 28 + Math.random()*36;
+  obstacles.push({ x: CSS_W + 60, y: groundTop - h, w, h, color: h < 36 ? '#ffd27a' : (h < 70 ? '#ffd166' : '#ffb86b'), passed:false });
+}
+
+/* Particles */
+function emitParticles(cx, cy, n=8){
+  for(let i=0;i<n;i++){
+    particles.push({
+      x: cx + (Math.random()-0.5)*20,
+      y: cy + (Math.random()-0.5)*10,
+      vx: (Math.random()-0.5)*200,
+      vy: -200 - Math.random()*160,
+      life: 0.45 + Math.random()*0.35,
+      t: 0
+    });
+  }
+}
+function updateParticles(dt){
+  for(let i=particles.length-1;i>=0;i--){
+    const p = particles[i];
+    p.vy += 2200 * dt;
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.t += dt;
+    if(p.t > p.life) particles.splice(i,1);
+  }
+}
+
+/* Draw helpers */
+function roundRect(ctx,x,y,w,h,r){
+  ctx.beginPath(); ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r); ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath();
+}
+
+/* Draw scene */
+function draw(){
+  // clear (use CSS logical size for drawing)
+  const rect = playArea.getBoundingClientRect();
+  ctx.clearRect(0,0,rect.width,rect.height);
+
+  // simple ground
+  ctx.fillStyle = '#7ed957';
+  ctx.fillRect(0, groundTop + player.r, rect.width, rect.height - (groundTop + player.r));
+
+  // obstacles
+  for(const o of obstacles){
+    // shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.12)';
+    ctx.fillRect(o.x + 6, o.y + o.h + 6, o.w - 6, 8);
+    roundRect(ctx, Math.round(o.x), Math.round(o.y), Math.round(o.w), Math.round(o.h), 6);
+    ctx.fillStyle = o.color; ctx.fill();
+  }
+
+  // particles
+  for(const p of particles){
+    const ag = p.t / p.life;
+    ctx.globalAlpha = Math.max(0, 1 - ag);
+    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(p.x, p.y, 2 + (1-ag)*3, 0, Math.PI*2); ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+
+  // player — cartoonish ball
+  ctx.save();
+  ctx.translate(player.x, player.y);
+  // shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.12)';
+  ctx.beginPath(); ctx.ellipse(6, player.r + 10, player.r*0.9, player.r*0.35, 0, 0, Math.PI*2); ctx.fill();
+  // body
+  const g = ctx.createLinearGradient(-player.r,-player.r,player.r,player.r);
+  g.addColorStop(0,'#ffd2d2'); g.addColorStop(0.5,player.color); g.addColorStop(1,'#ffb0b0');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0,0,player.r,0,Math.PI*2); ctx.fill();
+  // face
+  ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.ellipse(-9,-6,7,8,0,0,Math.PI*2); ctx.ellipse(9,-6,7,8,0,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle = '#333'; ctx.beginPath(); ctx.arc(-9,-4,3,0,Math.PI*2); ctx.arc(9,-4,3,0,Math.PI*2); ctx.fill();
+  ctx.strokeStyle = '#8b3b3b'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(0,4,12,0.15*Math.PI,0.85*Math.PI); ctx.stroke();
+  ctx.restore();
+
+  // HUD text (score/high)
+  ctx.fillStyle = '#222'; ctx.font = '16px sans-serif';
+  ctx.fillText('Score: ' + Math.floor(score), 12, 26);
+  ctx.fillText('High: ' + high, 12, 46);
+  document.getElementById('score').textContent = Math.floor(score);
+  document.getElementById('speed').textContent = (worldSpeed / baseSpeed).toFixed(2) + 'x';
+}
+
+/* Collision check */
+function checkCollisions(){
+  for(const o of obstacles){
+    if(o.passed) continue;
+    if(circleRectCollision(player.x, player.y, player.r - 4, o.x, o.y, o.w, o.h)){
+      return true;
+    }
+  }
+  return false;
+}
+
+/* Game loop (time-based) */
+function loop(ts){
+  if(!running) return;
+  if(!lastTs) lastTs = ts;
+  const dt = (ts - lastTs) / 1000; lastTs = ts;
+
+  // speed ramp
+  worldSpeed += speedRamp * dt;
+
+  // spawn thinning by speed
+  spawnTimer += dt;
+  const dynamicSpawn = Math.max(0.6, spawnInterval - (worldSpeed - baseSpeed) / 600);
+  if(spawnTimer > dynamicSpawn){
+    spawnTimer = 0;
+    spawnObstacle();
+  }
+
+  // move obstacles
+  for(let i=obstacles.length-1;i>=0;i--){
+    obstacles[i].x -= worldSpeed * dt;
+    if(obstacles[i].x + obstacles[i].w < -80) obstacles.splice(i,1);
+  }
+
+  // update player physics
+  player.vy += player.gravity * dt;
+  player.y += player.vy * dt;
+  if(player.y > groundTop - player.r){
+    player.y = groundTop - player.r;
+    player.vy = 0;
+    player.onGround = true;
+  } else {
+    player.onGround = false;
+  }
+
+  // update particles
+  updateParticles(dt);
+
+  // check collision
+  if(checkCollisions()){
+    running = false;
+    sHit();
+    // show overlay panel with retry
+    const overlay = document.getElementById('overlay');
+    overlay.innerHTML = `<div class="panel"><div style="font-size:20px;font-weight:900">Game Over 😵</div><div style="margin-top:8px;color:#444">Score: <strong>${Math.floor(score)}</strong></div><div style="height:10px"></div><button id="doRetry" class="primary">Retry</button></div>`;
+    overlay.style.pointerEvents = 'auto';
+    overlay.style.opacity = '1';
+    // update highscore
+    if(Math.floor(score) > high){ high = Math.floor(score); localStorage.setItem('jbr_high_v2', high); document.getElementById('high').textContent = high; sMilestone(); }
+    document.getElementById('doRetry').addEventListener('click', ()=>{ resetGame(); });
+    return;
+  }
+
+  // scoring
+  score += worldSpeed * dt * 0.02;
+
+  draw();
+  requestAnimationFrame(loop);
+}
+
+/* Player jump */
+function doJump(){
+  // start audio context on first user gesture
+  if(audioCtx.state === 'suspended') audioCtx.resume();
+  // if grounded, normal jump
+  if(player.onGround){
+    player.vy = player.jumpVel;
+    player.onGround = false;
+    emitParticles(player.x, player.y + player.r*0.6, 10);
+    sJump();
+    return;
+  }
+  // optional: if mid-air but very near obstacle, auto mark pass (user wanted reliable run-over earlier) - this is mild assist:
+  for(const o of obstacles){
+    const dist = o.x - (player.x + player.r);
+    if(dist > -o.w && dist <= 120 && !o.passed){
+      o.passed = true;
+      score += 12;
+      emitParticles(player.x + 20, player.y, 10);
+      sJump();
+      return;
+    }
+  }
+}
+
+/* Reset game */
+function resetGame(){
+  obstacles = [];
+  particles = [];
+  spawnTimer = 0;
+  worldSpeed = baseSpeed;
+  score = 0;
+  player.x = 140;
+  player.y = groundTop - player.r;
+  player.vy = 0;
+  player.onGround = true;
+  lastTs = 0;
+  running = true;
+  gameOver = false;
+  // restore start panel
+  const overlay = document.getElementById('overlay');
+  overlay.innerHTML = '';
+  overlay.style.pointerEvents = 'none';
+  overlay.style.opacity = '0';
+  // spawn one obstacle visually to start
+  spawnObstacle();
+  requestAnimationFrame(loop);
+}
+
+/* Input handlers */
+window.addEventListener('keydown', e=>{
+  if(e.code === 'Space' || e.code === 'ArrowUp'){
+    e.preventDefault();
+    if(!running) { resetGame(); return; }
+    doJump();
+  }
+});
+canvas.addEventListener('pointerdown', (e)=>{ if(!running){ resetGame(); } else doJump(); });
+
+document.getElementById('startBtn').addEventListener('click', ()=>{
+  // hide panel and start
+  document.getElementById('overlay').style.pointerEvents = 'none';
+  document.getElementById('overlay').style.opacity = '0';
+  resetGame();
+});
+
+document.getElementById('mute').addEventListener('click', ()=>{
+  muted = !muted; document.getElementById('mute').textContent = muted ? '🔇' : '🔊';
+});
+document.getElementById('retry').addEventListener('click', ()=>{
+  // show overlay with start
+  const overlay = document.getElementById('overlay');
+  overlay.innerHTML = ''; overlay.appendChild(document.getElementById('startPanel')); overlay.style.pointerEvents = 'auto'; overlay.style.opacity = '1';
+});
+
+/* initial draw so user sees visuals */
+(function init(){
+  // draw one frame with a sample obstacle & ball so user sees them
+  obstacles = [{ x: CSS_W - 160, y: groundTop - 70, w: 48, h: 70, color:'#ffd166', passed:false }];
+  draw();
+  // small parallax animation
+  (function parallax(){
+    const s = Math.max(worldSpeed / baseSpeed, 1);
+    document.getElementById('l-clouds').style.backgroundPosition = `${-s*40}px bottom`;
+    document.getElementById('l-hills').style.transform = `translateX(${-s*18}px)`;
+    document.getElementById('l-fore').style.transform = `translateX(${-s*56}px)`;
+    requestAnimationFrame(parallax);
+  })();
+})();
+
+</script>
+</body>
+</html>
